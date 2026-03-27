@@ -27,9 +27,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.tools.toolapp_v2.ui.theme.ToolApp_v2Theme
+
+private enum class AuthScreenMode { LOGIN, REGISTER }
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        FileDebugLog.init(this)
+        FileDebugLog.clear(this)
+        FileDebugLog.d(this, "MainActivity.onCreate start")
         enableEdgeToEdge()
         setContent {
             ToolApp_v2Theme {
@@ -41,10 +47,22 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun ToolAppContent() {
-    val prefs = LocalContext.current.getSharedPreferences("toolapp", android.content.Context.MODE_PRIVATE)
+    val context = LocalContext.current
+    val prefs = context.getSharedPreferences("toolapp", android.content.Context.MODE_PRIVATE)
+    val securePrefs = remember { SecurePrefs.getEncryptedPrefs(context) }
+    LaunchedEffect(Unit) {
+        FileDebugLog.d(context, "ToolAppContent entered")
+        val oldToken = prefs.getString("supabase_access_token", null)
+        if (!oldToken.isNullOrBlank() && securePrefs.getString("supabase_access_token", null).isNullOrBlank()) {
+            securePrefs.edit().putString("supabase_access_token", oldToken).apply()
+            prefs.edit().remove("supabase_access_token").apply()
+            FileDebugLog.d(context, "Migrated supabase token to encrypted prefs")
+        }
+    }
     var savedUserId by remember { mutableStateOf(prefs.getString("saved_user_id", null)) }
     var appData by remember { mutableStateOf<AppData?>(null) }
     var appInitError by remember { mutableStateOf<String?>(null) }
+    var authScreenMode by remember { mutableStateOf(AuthScreenMode.LOGIN) }
 
     val currentUser = savedUserId?.let { id ->
         appData?.users?.find { it.id == id }
@@ -59,7 +77,7 @@ fun ToolAppContent() {
     }
 
     if (currentUser == null) {
-        LoginScreen(onLoginSuccess = { user, accessToken ->
+        val onAuthSuccess: (Users, String?) -> Unit = { user, accessToken ->
             prefs.edit()
                 .putString("saved_user_id", user.id)
                 .putString("saved_user_login", user.login)
@@ -68,9 +86,21 @@ fun ToolAppContent() {
                 .apply()
             savedUserId = user.id
             accessToken?.let { token ->
-                prefs.edit().putString("supabase_access_token", token).apply()
+                securePrefs.edit().putString("supabase_access_token", token).apply()
+                prefs.edit().remove("supabase_access_token").apply()
             }
-        })
+            FileDebugLog.d(context, "Auth success user=${user.email}")
+        }
+        when (authScreenMode) {
+            AuthScreenMode.LOGIN -> LoginScreen(
+                onLoginSuccess = onAuthSuccess,
+                onOpenRegister = { authScreenMode = AuthScreenMode.REGISTER }
+            )
+            AuthScreenMode.REGISTER -> RegisterScreen(
+                onRegistered = onAuthSuccess,
+                onBackToLogin = { authScreenMode = AuthScreenMode.LOGIN }
+            )
+        }
     } else if (appData == null) {
         appInitError?.let { msg ->
             Column(
@@ -89,8 +119,8 @@ fun ToolAppContent() {
                             .remove("saved_user_login")
                             .remove("saved_user_display_name")
                             .remove("saved_user_email")
-                            .remove("supabase_access_token")
                             .apply()
+                        securePrefs.edit().remove("supabase_access_token").apply()
                         savedUserId = null
                         appInitError = null
                     }
@@ -103,7 +133,7 @@ fun ToolAppContent() {
                 CircularProgressIndicator()
             }
             LaunchedEffect(Unit) {
-                val token = prefs.getString("supabase_access_token", null)
+                val token = securePrefs.getString("supabase_access_token", null)
                 if (token.isNullOrBlank()) {
                     appInitError = "Нет токена. Выйдите и войдите снова."
                     return@LaunchedEffect
@@ -125,8 +155,8 @@ fun ToolAppContent() {
                     .remove("saved_user_login")
                     .remove("saved_user_display_name")
                     .remove("saved_user_email")
-                    .remove("supabase_access_token")
                     .apply()
+                securePrefs.edit().remove("supabase_access_token").apply()
                 savedUserId = null
                 appData = null
             }

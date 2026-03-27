@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -33,8 +35,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun LoginScreen(
     /** Вызывается при успешном входе через Supabase. accessToken можно сохранить для последующих запросов к API. */
-    onLoginSuccess: (Users, accessToken: String?) -> Unit
+    onLoginSuccess: (Users, accessToken: String?) -> Unit,
+    onOpenRegister: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     var login by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,11 +90,13 @@ fun LoginScreen(
                     serverResponse = ""
                     loading = true
                     scope.launch {
+                        FileDebugLog.d(context, "Login attempt for=${login.trim()}")
                         val result = SupabaseAuth.signIn(login, password)
                         loading = false
                         result.fold(
                             onSuccess = { signInResult ->
-                                serverResponse = signInResult.rawJson
+                                FileDebugLog.d(context, "Login success for=${signInResult.userEmail ?: login.trim()}")
+                                serverResponse = if (BuildConfig.DEBUG) signInResult.rawJson else "Вход выполнен успешно."
                                 // Сервер вернул access_token — переходим на основной экран (закладка Настройка по умолчанию)
                                 val email = signInResult.userEmail ?: login.trim()
                                 val userToUse = Users(
@@ -103,9 +109,14 @@ fun LoginScreen(
                                 onLoginSuccess(userToUse, signInResult.accessToken)
                             },
                             onFailure = { e ->
+                                FileDebugLog.d(context, "Login failure for=${login.trim()}", e)
                                 val callLabel = "Ошибка после вызова: вход (auth/v1/token)"
                                 val body = (e as? SupabaseAuthException)?.responseBody
-                                val rawMessage = body?.takeIf { it.isNotBlank() } ?: (e.message ?: "Ошибка входа")
+                                val rawMessage = if (BuildConfig.DEBUG) {
+                                    body?.takeIf { it.isNotBlank() } ?: (e.message ?: "Ошибка входа")
+                                } else {
+                                    e.message ?: "Ошибка входа"
+                                }
                                 serverResponse = "$callLabel\n\n$rawMessage"
                                 error = "$callLabel: ${when (e) {
                                     is SupabaseAuthException -> e.message ?: "Ошибка входа (код ${e.httpCode})"
@@ -144,6 +155,9 @@ fun LoginScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            TextButton(onClick = onOpenRegister, enabled = !loading) {
+                Text("Нет аккаунта? Зарегистрироваться")
+            }
         }
     }
 }
