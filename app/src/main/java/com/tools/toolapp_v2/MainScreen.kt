@@ -127,12 +127,25 @@ fun MainScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+<<<<<<< HEAD
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val prefs = remember {
         context.applicationContext.getSharedPreferences(APP_PREFS_NAME, Context.MODE_PRIVATE)
     }
+=======
+    val prefs = remember { context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE) }
+    val securePrefs = remember { SecurePrefs.getEncryptedPrefs(context) }
+>>>>>>> origin/feature/user-auth
     var googleAccessToken by remember {
-        mutableStateOf(prefs.getString("google_access_token", null) ?: "")
+        mutableStateOf(securePrefs.getString("google_access_token", null) ?: "")
+    }
+    LaunchedEffect(Unit) {
+        val oldToken = prefs.getString("google_access_token", null)
+        if (!oldToken.isNullOrBlank() && securePrefs.getString("google_access_token", null).isNullOrBlank()) {
+            securePrefs.edit().putString("google_access_token", oldToken).apply()
+            prefs.edit().remove("google_access_token").apply()
+            googleAccessToken = oldToken
+        }
     }
     var loadIntervalSeconds by remember {
         mutableStateOf(prefs.getInt("load_interval_sec", 300).coerceIn(100, 3600))
@@ -201,7 +214,8 @@ fun MainScreen(
     /** Сохраняет токен после входа в Google (обычный аккаунт); заменяет любой старый токен (например сервисного аккаунта) в настройках и в prefs. */
     fun saveGoogleToken(token: String) {
         googleAccessToken = token
-        prefs.edit().putString("google_access_token", token).apply()
+        securePrefs.edit().putString("google_access_token", token).apply()
+        prefs.edit().remove("google_access_token").apply()
         Toast.makeText(context, "Токен обновлён в настройках (аккаунт Google). Запись и загрузка из Таблицы доступны.", Toast.LENGTH_SHORT).show()
     }
     /** После обновления токена: запускаем загрузку (регламентный LaunchedEffect сработает при nextScheduledLoadAt = now). Остаёмся на Настройке. */
@@ -251,14 +265,14 @@ fun MainScreen(
                     onTokenSaved()
                 }
             } catch (e: UserRecoverableAuthException) {
-                Log.w(logTag, "UserRecoverableAuthException: ${e.message}", e)
+                if (BuildConfig.DEBUG) Log.w(logTag, "UserRecoverableAuthException: ${e.message}", e)
                 withContext(Dispatchers.Main) {
                     pendingGoogleAccountEmail = email
                     e.intent?.let { recoverableLauncher.launch(it) }
                 }
             } catch (e: Exception) {
-                val errLine = "Ошибка получения токена: ${e.javaClass.simpleName} message=${e.message} | ${e.stackTraceToString().take(400)}"
-                Log.e(logTag, "Ошибка получения токена: ${e.javaClass.simpleName} message=${e.message}", e)
+                if (BuildConfig.DEBUG) Log.e(logTag, "Ошибка получения токена: ${e.javaClass.simpleName} message=${e.message}", e)
+                else Log.e(logTag, "Ошибка получения токена: ${e.javaClass.simpleName}")
                 withContext(Dispatchers.Main) {
                     val msg = e.message ?: e.javaClass.simpleName
                     Toast.makeText(context, "Не удалось получить токен: $msg", Toast.LENGTH_LONG).show()
@@ -284,16 +298,14 @@ fun MainScreen(
         }
     }
     fun signInErrorToast(e: Exception?, resultCode: Int) {
-        val logLine = when (e) {
+        when (e) {
             is ApiException -> {
-                val msg = "Ошибка входа в Google. statusCode=${e.statusCode} (7=NETWORK_ERROR). Адрес: accounts.google.com (экран входа). message=${e.message}. stack: ${e.stackTraceToString().take(500)}"
-                Log.e(logTag, msg, e)
-                msg
+                if (BuildConfig.DEBUG) Log.e(logTag, "Ошибка входа в Google: statusCode=${e.statusCode}, message=${e.message}", e)
+                else Log.e(logTag, "Ошибка входа в Google: statusCode=${e.statusCode}")
             }
             else -> {
-                val msg = "Ошибка входа: resultCode=$resultCode, exception=${e?.javaClass?.simpleName}, message=${e?.message}"
-                Log.e(logTag, msg, e ?: Throwable("no exception"))
-                msg
+                if (BuildConfig.DEBUG) Log.e(logTag, "Ошибка входа: resultCode=$resultCode, exception=${e?.javaClass?.simpleName}, message=${e?.message}", e ?: Throwable("no exception"))
+                else Log.e(logTag, "Ошибка входа: resultCode=$resultCode, exception=${e?.javaClass?.simpleName}")
             }
         }
         val base = when (e) {
@@ -308,8 +320,7 @@ fun MainScreen(
         Toast.makeText(context, base, Toast.LENGTH_LONG).show()
     }
     val signInLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val resLine = "Результат входа: resultCode=${result.resultCode}, data=${result.data != null}"
-        Log.d(logTag, resLine)
+        if (BuildConfig.DEBUG) Log.d(logTag, "Результат входа: resultCode=${result.resultCode}, data=${result.data != null}")
         if (result.data == null && result.resultCode != Activity.RESULT_OK) {
             Toast.makeText(context, "Вход отменён.", Toast.LENGTH_SHORT).show()
             return@rememberLauncherForActivityResult
@@ -1702,7 +1713,8 @@ fun MainScreen(
                         googleAccessToken = googleAccessToken,
                         onGoogleAccessTokenChange = { t ->
                             googleAccessToken = t
-                            prefs.edit().putString("google_access_token", t).apply()
+                            securePrefs.edit().putString("google_access_token", t).apply()
+                            prefs.edit().remove("google_access_token").apply()
                         },
                         onSignInGoogleForSheets = { onSignInGoogleForSheets() },
                         loadIntervalSeconds = loadIntervalSeconds,

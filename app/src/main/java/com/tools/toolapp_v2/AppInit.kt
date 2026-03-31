@@ -41,17 +41,31 @@ suspend fun loadAppInit(accessToken: String): Result<AppData> = withContext(Disp
         connection.readTimeout = 15_000
         connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
+        FileDebugLog.d("loadAppInit response code=$code")
         val body = if (code in 200..299) {
             connection.inputStream.bufferedReader(Charsets.UTF_8).readText()
         } else {
             connection.errorStream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
         }
         if (code !in 200..299) {
-            return@withContext Result.failure(Exception("app_init: $code $body"))
+
+            AppDebugLog.append("app_init ошибка (HTTP $code):")
+            if (BuildConfig.DEBUG) {
+                AppDebugLog.append(body.ifBlank { "(тело пусто)" })
+                FileDebugLog.d("loadAppInit failed with body length=${body.length}")
+                return@withContext Result.failure(Exception("app_init: $code $body"))
+            }
+            AppDebugLog.append("Подробности скрыты в release-сборке.")
+            return@withContext Result.failure(Exception("app_init: $code"))
         }
+        AppDebugLog.append("app_init ответ (всё что пришло):")
+        AppDebugLog.append(if (BuildConfig.DEBUG) body.ifBlank { "(пустой ответ)" } else "Ответ получен. Подробности скрыты в release-сборке.")
+
         val data = parseAppInitResponse(body)
+        FileDebugLog.d("loadAppInit parsed successfully")
         Result.success(data)
     } catch (e: Exception) {
+        FileDebugLog.d("loadAppInit exception", e)
         Result.failure(e)
     } finally {
         connection?.disconnect()
